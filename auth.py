@@ -87,6 +87,7 @@ def _refresh(refresh_token):
         _token_endpoint("refresh_token"),
         headers=_headers(),
         json={"refresh_token": refresh_token},
+        timeout=30,
     )
     resp.raise_for_status()
     data = resp.json()

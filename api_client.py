@@ -22,6 +22,13 @@ API_BASE = "https://moleculeid-api.onrender.com"
 # main.py's GZipRequestMiddleware decompresses it server-side.
 _GZIP_THRESHOLD_BYTES = 1_000_000
 
+# Seconds. Without these a hung connection stops the watcher for good.
+# Lookups allow for the API waking from idle. The commit limit covers sending
+# the whole body as well as waiting for the reply, so it stays generous: a
+# large study on a slow uplink takes minutes.
+_READ_TIMEOUT = 90
+_COMMIT_TIMEOUT = 600
+
 
 class ApiError(RuntimeError):
     """An error response from the API. Message is "<status>: <detail>"."""
@@ -54,6 +61,7 @@ def commit_job(job_id, package_uuid, mode_body, access_token):
         f"{API_BASE}/api/jobs/{job_id}/commit",
         headers=headers,
         data=body,
+        timeout=_COMMIT_TIMEOUT,
     )
     _raise_for_detail(resp)
     return resp.json()
@@ -63,6 +71,7 @@ def get_job(job_id, access_token):
     resp = requests.get(
         f"{API_BASE}/api/jobs/{job_id}",
         headers={"Authorization": f"Bearer {access_token}"},
+        timeout=_READ_TIMEOUT,
     )
     _raise_for_detail(resp)
     return resp.json()
@@ -72,6 +81,7 @@ def get_workbench(workbench_id, access_token):
     resp = requests.get(
         f"{API_BASE}/api/workbenches/{workbench_id}",
         headers={"Authorization": f"Bearer {access_token}"},
+        timeout=_READ_TIMEOUT,
     )
     _raise_for_detail(resp)
     return resp.json()
@@ -81,6 +91,7 @@ def list_workbenches(access_token):
     resp = requests.get(
         f"{API_BASE}/api/workbenches",
         headers={"Authorization": f"Bearer {access_token}"},
+        timeout=_READ_TIMEOUT,
     )
     _raise_for_detail(resp)
     return resp.json()
@@ -90,6 +101,7 @@ def list_jobs_for_workbench(workbench_id, access_token):
     resp = requests.get(
         f"{API_BASE}/api/workbenches/{workbench_id}/jobs",
         headers={"Authorization": f"Bearer {access_token}"},
+        timeout=_READ_TIMEOUT,
     )
     _raise_for_detail(resp)
     return resp.json()
