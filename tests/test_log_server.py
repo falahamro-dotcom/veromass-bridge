@@ -1,4 +1,7 @@
+import socket
 import sys
+import threading
+import time
 import types
 
 import pytest
@@ -74,4 +77,47 @@ def test_other_host_names_are_refused(server):
     h = {"Origin": APP, "Host": f"evil.example:{server.server_port}"}
     assert requests.get(server.url + "/health", headers=h, timeout=5).status_code == 403
     assert requests.post(server.url + "/launch", json=BODY, headers=h, timeout=5).status_code == 403
+    assert server.launched == []
+
+
+def test_a_stalled_client_does_not_block_others(server):
+    stalled = socket.create_connection(("127.0.0.1", server.server_port), timeout=5)
+    try:
+        stalled.sendall(b"POST /launch HTTP/1.1\r\n")
+        time.sleep(0.3)
+        assert requests.get(server.url + "/health", timeout=3).status_code == 200
+    finally:
+        stalled.close()
+
+
+def test_launches_run_one_at_a_time_while_health_still_answers(server, monkeypatch):
+    running, overlaps, gate = [], [], threading.Event()
+
+    def slow(workbench_id, job_id):
+        overlaps.append(len(running))
+        running.append(1)
+        gate.wait(5)
+        running.pop()
+        return {}
+
+    monkeypatch.setattr(sys.modules["job_launch"], "launch_job", slow)
+    threads = [threading.Thread(target=requests.post, args=(server.url + "/launch",),
+                                kwargs=dict(json=BODY, headers={"Origin": APP}, timeout=10))
+               for _ in range(2)]
+    for t in threads:
+        t.start()
+    time.sleep(0.5)
+    assert requests.get(server.url + "/health", timeout=3).status_code == 200
+    gate.set()
+    for t in threads:
+        t.join(10)
+    assert overlaps == [0, 0]
+
+
+@pytest.mark.parametrize("length", ["-1", str(10**9)])
+def test_body_size_is_limited(server, length):
+    with socket.create_connection(("127.0.0.1", server.server_port), timeout=5) as c:
+        c.sendall((f"POST /launch HTTP/1.1\r\nHost: 127.0.0.1:{server.server_port}\r\n"
+                   f"Origin: {APP}\r\nContent-Length: {length}\r\n\r\n").encode())
+        assert b" 413 " in c.recv(4096).split(b"\r\n")[0]
     assert server.launched == []

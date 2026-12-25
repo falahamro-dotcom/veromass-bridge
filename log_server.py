@@ -36,12 +36,13 @@ import json
 import os
 import re
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import version
 
 PORT = 58765
 TAIL_LINES = 300
+MAX_BODY_BYTES = 64 * 1024  # /launch carries two UUIDs
 ALLOWED_ORIGINS = ("https://app.veromass.com", "http://localhost:5173")  # app, dev server
 
 
@@ -64,7 +65,14 @@ _UUID_RE = re.compile(
 )
 
 
+# Requests are served in parallel so /health always answers, but launches stay
+# one at a time: each may refresh the sign-in or open a browser to do so.
+_launch_lock = threading.Lock()
+
+
 class _LogHandler(BaseHTTPRequestHandler):
+    timeout = 15  # seconds to wait on a client that stops sending
+
     def log_message(self, *args):
         pass  # silence default stderr request logging — this polls every ~3s
 
@@ -143,6 +151,9 @@ class _LogHandler(BaseHTTPRequestHandler):
 
         try:
             length = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= length <= MAX_BODY_BYTES:
+                self._json(413, {"error": "Request body too large."})
+                return
             raw = self.rfile.read(length) if length else b"{}"
             body = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
@@ -157,7 +168,8 @@ class _LogHandler(BaseHTTPRequestHandler):
 
         try:
             import job_launch
-            result = job_launch.launch_job(workbench_id, job_id)
+            with _launch_lock:
+                result = job_launch.launch_job(workbench_id, job_id)
         except Exception as e:
             # A real failure here (e.g. the aligner exe is missing, or the
             # install is otherwise broken) — the whole point of this
@@ -173,7 +185,7 @@ class _LogHandler(BaseHTTPRequestHandler):
         })
 
 
-class _LogServer(HTTPServer):
+class _LogServer(ThreadingHTTPServer):
     def __init__(self, watch_dir):
         super().__init__(("127.0.0.1", PORT), _LogHandler)
         self.watch_dir = watch_dir
