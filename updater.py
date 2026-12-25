@@ -37,7 +37,9 @@ import requests
 
 import version
 
-REPO = os.environ.get("VEROMASS_BRIDGE_REPO", "falahamro-dotcom/veromass-bridge")
+REPO = "falahamro-dotcom/veromass-bridge"
+if not getattr(sys, "frozen", False):  # development override only
+    REPO = os.environ.get("VEROMASS_BRIDGE_REPO", REPO)
 BRIDGE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 _TAG_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")

@@ -1,6 +1,16 @@
+import importlib
 import sys
 
+import pytest
+
 import updater
+
+
+@pytest.fixture
+def reload_updater(monkeypatch):
+    yield lambda: importlib.reload(updater)
+    monkeypatch.undo()
+    importlib.reload(updater)
 
 
 def _no_download(*a, **k):
@@ -45,3 +55,10 @@ def test_source_checkout_still_applies_updates(monkeypatch, tmp_path):
     monkeypatch.setattr(updater.os, "execv", lambda *a: restarts.append(a))
     updater.apply_update_if_available()
     assert (tmp_path / "new.py").read_text() == "x = 1" and len(restarts) == 1
+
+
+def test_repo_override_only_applies_to_a_source_checkout(monkeypatch, reload_updater):
+    monkeypatch.setenv("VEROMASS_BRIDGE_REPO", "someone/else")
+    assert reload_updater().REPO == "someone/else"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert reload_updater().REPO == "falahamro-dotcom/veromass-bridge"
