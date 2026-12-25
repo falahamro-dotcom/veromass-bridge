@@ -53,6 +53,11 @@ button, the aligner pops up, walk away, the result shows up in the browser.
 Safe to re-run `register_scheme.py` any time.
 
 **Matching precedence:**
+0. **Job-named folder** — "Process locally" points the aligner at a folder
+   named with the job's own ID, so a run finished there always goes to that
+   job, even with several jobs open at once. It is never matched to a
+   different job; if that job can't be fetched, the run waits. The two steps
+   below apply only to folders with some other name.
 1. **Pre-stamped hint** — if you clicked "Process locally" first, the next
    finished run is matched to that exact job, consumed once. This is the
    architecture doc's real design: the browser hands the ID to the desktop
