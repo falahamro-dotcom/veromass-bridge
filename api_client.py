@@ -23,6 +23,14 @@ API_BASE = "https://moleculeid-api.onrender.com"
 _GZIP_THRESHOLD_BYTES = 1_000_000
 
 
+class ApiError(RuntimeError):
+    """An error response from the API. Message is "<status>: <detail>"."""
+
+    def __init__(self, status_code, detail):
+        self.status_code = status_code
+        super().__init__(f"{status_code}: {detail}")
+
+
 def _raise_for_detail(resp):
     if resp.ok:
         return
@@ -30,7 +38,7 @@ def _raise_for_detail(resp):
         detail = resp.json().get("detail", resp.text)
     except ValueError:
         detail = resp.text
-    raise RuntimeError(f"{resp.status_code}: {detail}")
+    raise ApiError(resp.status_code, detail)
 
 
 def commit_job(job_id, package_uuid, mode_body, access_token):

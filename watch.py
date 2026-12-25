@@ -61,10 +61,11 @@ def _touch_heartbeat():
 
 
 def _looks_like_auth_error(exc):
-    """api_client.py's RuntimeError messages are "<status>: <detail>" —
-    a 401 here means the token went stale, which is retriable (once
-    refreshed), not a genuine commit failure to give up on."""
-    return "401" in str(exc)
+    """A 401 from the API (api_client.ApiError) means the token went stale,
+    which is retriable (once refreshed), not a genuine commit failure to
+    give up on. Decided by the status code, never by the message text —
+    "401" can also appear in a sample count or a feature name."""
+    return getattr(exc, "status_code", None) == 401
 
 
 _ARCHIVE_SUBFOLDERS = ("processed", "failed")
