@@ -43,8 +43,10 @@ def _expected_sample_count(xlsx_path):
             text = fh.read()
     except OSError:
         return None
-    m = _TOTAL_FILES_RE.search(text)
-    return int(m.group(1)) if m else None
+    # The aligner appends to this log, so a folder that was re-run holds one
+    # line per run; only the last one describes the workbook being read.
+    counts = _TOTAL_FILES_RE.findall(text)
+    return int(counts[-1]) if counts else None
 
 
 def _check_sample_count(xlsx_path, feature_matrix):

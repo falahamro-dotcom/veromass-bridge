@@ -4,9 +4,11 @@ Watches a handoff folder for veromass-aligner's .ready marker
 fully written) and auto-matches each finished run to a pending Job via
 jobs.py, instead of requiring a manually-typed --job.
 
-Matching precedence: a pending-job HINT (written by bridge.py's
+Matching precedence: a run folder NAMED with a job UUID (what "Process
+locally" sets up) always goes to that job, never to a different one. For any
+other folder name, a pending-job HINT (written by bridge.py's
 --scheme-launch, from the browser's "Process locally" button) is checked
-FIRST and consumed exactly once — real pre-stamped IDs, zero ambiguity.
+first and consumed exactly once — real pre-stamped IDs, zero ambiguity.
 Only falls back to the poll-based "guess which job is waiting" heuristic
 (jobs.match_one_pending_job) when no hint is present.
 
@@ -59,10 +61,11 @@ def _touch_heartbeat():
 
 
 def _looks_like_auth_error(exc):
-    """api_client.py's RuntimeError messages are "<status>: <detail>" —
-    a 401 here means the token went stale, which is retriable (once
-    refreshed), not a genuine commit failure to give up on."""
-    return "401" in str(exc)
+    """A 401 from the API (api_client.ApiError) means the token went stale,
+    which is retriable (once refreshed), not a genuine commit failure to
+    give up on. Decided by the status code, never by the message text —
+    "401" can also appear in a sample count or a feature name."""
+    return getattr(exc, "status_code", None) == 401
 
 
 _ARCHIVE_SUBFOLDERS = ("processed", "failed")
@@ -234,8 +237,24 @@ def run(watch_dir, get_access_token, process_one):
 
             print(f"Detected finished run: {run_dir}")
 
+            folder_job_id = jobs.job_id_from_run_dir(run_dir)
             hint = jobs.peek_pending_hint()
-            if hint is not None:
+            if folder_job_id is not None:
+                try:
+                    match = jobs.resolve_run_dir_job(folder_job_id, access_token)
+                except Exception as e:
+                    # Never fall back to the hint or the poll match here:
+                    # either could name a different job, and this folder
+                    # already says which one it belongs to.
+                    print(f"  This run belongs to job {folder_job_id}, which "
+                          f"couldn't be fetched right now ({e}) — leaving it "
+                          f"for the next poll.")
+                    if _looks_like_auth_error(e):
+                        force_refresh = True
+                    continue
+                if hint is not None and hint[1].lower() == folder_job_id:
+                    jobs.consume_pending_hint()
+            elif hint is not None:
                 workbench_id, job_id = hint
                 try:
                     match = jobs.resolve_hint(workbench_id, job_id, access_token)

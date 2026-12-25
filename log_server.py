@@ -25,18 +25,25 @@ is running (watch.py). Three routes:
 Nothing here can affect the actual commit/matching path except /launch,
 which does exactly what the veromass:// handler already did (job_launch.py
 — ONE shared implementation, not two that can drift apart).
+
+Only the VeroMass web app may use this server. Every request must name this
+machine in its Host header, and a request from any other website's Origin is
+refused before anything is read or launched. VeroMass Desktop's window loads
+https://app.veromass.com itself, so it is covered by the same entry.
 """
 
 import json
 import os
 import re
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import version
 
 PORT = 58765
 TAIL_LINES = 300
+MAX_BODY_BYTES = 64 * 1024  # /launch carries two UUIDs
+ALLOWED_ORIGINS = ("https://app.veromass.com", "http://localhost:5173")  # app, dev server
 
 
 def _log_path_for(watch_dir, job_id):
@@ -58,12 +65,22 @@ _UUID_RE = re.compile(
 )
 
 
+# Requests are served in parallel so /health always answers, but launches stay
+# one at a time: each may refresh the sign-in or open a browser to do so.
+_launch_lock = threading.Lock()
+
+
 class _LogHandler(BaseHTTPRequestHandler):
+    timeout = 15  # seconds to wait on a client that stops sending
+
     def log_message(self, *args):
         pass  # silence default stderr request logging — this polls every ~3s
 
     def _cors_headers(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Vary", "Origin")
+        origin = self.headers.get("Origin")
+        if origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
@@ -76,12 +93,30 @@ class _LogHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _refused(self, origin_required=False):
+        """Answers 403 and returns True unless the request is addressed to
+        this machine and comes from the web app. Browsers always send Origin
+        on a cross-site POST, but not when a person opens a URL directly, so
+        a GET without one is allowed."""
+        port = self.server.server_port
+        origin = self.headers.get("Origin")
+        host_ok = self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
+        origin_ok = origin in ALLOWED_ORIGINS or (origin is None and not origin_required)
+        if host_ok and origin_ok:
+            return False
+        self._json(403, {"error": "Not allowed."})
+        return True
+
     def do_OPTIONS(self):
+        if self._refused():
+            return
         self.send_response(204)
         self._cors_headers()
         self.end_headers()
 
     def do_GET(self):
+        if self._refused():
+            return
         if self.path.strip("/") == "health":
             self._json(200, {"status": "ok", "version": version.__version__})
             return
@@ -108,12 +143,17 @@ class _LogHandler(BaseHTTPRequestHandler):
         self._json(200, {"lines": [ln.rstrip("\n") for ln in lines]})
 
     def do_POST(self):
+        if self._refused(origin_required=True):
+            return
         if self.path.strip("/") != "launch":
             self._json(404, {"error": "Unknown endpoint."})
             return
 
         try:
             length = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= length <= MAX_BODY_BYTES:
+                self._json(413, {"error": "Request body too large."})
+                return
             raw = self.rfile.read(length) if length else b"{}"
             body = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
@@ -128,7 +168,8 @@ class _LogHandler(BaseHTTPRequestHandler):
 
         try:
             import job_launch
-            result = job_launch.launch_job(workbench_id, job_id)
+            with _launch_lock:
+                result = job_launch.launch_job(workbench_id, job_id)
         except Exception as e:
             # A real failure here (e.g. the aligner exe is missing, or the
             # install is otherwise broken) — the whole point of this
@@ -144,7 +185,7 @@ class _LogHandler(BaseHTTPRequestHandler):
         })
 
 
-class _LogServer(HTTPServer):
+class _LogServer(ThreadingHTTPServer):
     def __init__(self, watch_dir):
         super().__init__(("127.0.0.1", PORT), _LogHandler)
         self.watch_dir = watch_dir

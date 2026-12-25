@@ -87,6 +87,7 @@ def _refresh(refresh_token):
         _token_endpoint("refresh_token"),
         headers=_headers(),
         json={"refresh_token": refresh_token},
+        timeout=30,
     )
     resp.raise_for_status()
     data = resp.json()
@@ -136,8 +137,9 @@ class _CallbackHandler(BaseHTTPRequestHandler):
         except (ValueError, TypeError):
             body = {}
 
-        if body.get("state") != server.state:
-            server.error = "state mismatch — rejecting callback (not from our /authorize request)"
+        if not isinstance(body, dict) or body.get("state") != server.state:
+            # Not from our /authorize request. Refuse it but keep waiting for
+            # the real one — a stray request must not cancel the sign-in.
             self.send_response(400)
             self._cors_headers()
             self.end_headers()

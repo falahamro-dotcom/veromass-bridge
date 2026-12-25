@@ -1,7 +1,11 @@
 """
 Finds which real Job a finished aligner output belongs to.
 
-Two ways, checked in this order by watch.py:
+Three ways, checked in this order by watch.py:
+  0. The run folder's own NAME — job_launch.py points the aligner at
+     incoming/<job_id>, so a folder named with a job UUID belongs to that
+     job and to no other (job_id_from_run_dir). The two ways below are only
+     for folders with some other name.
   1. A pending-job HINT — real pre-stamped IDs written by
      bridge.py's --scheme-launch (browser's "Process locally" button opens
      veromass://job?workbench=X&job=Y, which the registered scheme handler
@@ -18,6 +22,7 @@ Two ways, checked in this order by watch.py:
 
 import json
 import os
+import re
 import time
 
 import api_client
@@ -30,6 +35,25 @@ HINT_PATH = os.path.join(
     os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
     "VeroMassBridge", "pending_hint.json",
 )
+
+
+_JOB_FOLDER_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+
+
+def job_id_from_run_dir(run_dir):
+    """The job a run folder was created for, or None if the folder isn't
+    named with a job UUID."""
+    name = os.path.basename(os.path.normpath(run_dir))
+    return name.lower() if _JOB_FOLDER_RE.fullmatch(name) else None
+
+
+def resolve_run_dir_job(job_id, access_token):
+    """(workbench, job) for a job_id_from_run_dir() id, in the same shape
+    match_one_pending_job returns. Raises if the job can't be fetched."""
+    job = api_client.get_job(job_id, access_token)
+    return {"id": job.get("workbench_id")}, job
 
 
 def write_pending_hint(workbench_id, job_id):

@@ -15,6 +15,11 @@ notice went to watch.log, which nobody watches, so an already-running
 background watcher would silently serve stale code indefinitely. Both
 call sites now go through the same apply_update_if_available().
 
+Source checkouts only. The installed app (PyInstaller, sys.frozen) runs the
+code embedded in its .exe, so new .py files beside it change nothing: it would
+restart as the same old version and repeat. There, an available update is only
+reported; updating means running the new installer.
+
 Hosting: GitHub Releases on a dedicated repo (this one). All persistent
 Bridge state (token.dat, hint files, heartbeat, logs) lives under
 %LOCALAPPDATA%\\VeroMassBridge — NOT inside this repo directory — so
@@ -32,7 +37,9 @@ import requests
 
 import version
 
-REPO = os.environ.get("VEROMASS_BRIDGE_REPO", "falahamro-dotcom/veromass-bridge")
+REPO = "falahamro-dotcom/veromass-bridge"
+if not getattr(sys, "frozen", False):  # development override only
+    REPO = os.environ.get("VEROMASS_BRIDGE_REPO", REPO)
 BRIDGE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 _TAG_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
@@ -89,6 +96,13 @@ def apply_update_if_available():
             return
         tag, zipball_url = latest
         if not is_newer(tag):
+            return
+
+        if getattr(sys, "frozen", False):
+            print(f"VeroMass Bridge {tag} is available (this is "
+                  f"{version.__version__}) — download the new installer from "
+                  f"app.veromass.com to update.")
+            sys.stdout.flush()
             return
 
         print(f"Updating VeroMass Bridge to {tag}...")
